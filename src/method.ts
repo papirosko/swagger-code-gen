@@ -288,11 +288,12 @@ export class Method {
             const eventType = eventSchema == null
                 ? 'string'
                 : Property.toTypeString(eventSchema, schemasTypes, options);
-            const dataType = hasJsonDataSchema
-                ? Property.toTypeString(dataContentSchema as OpenApiSchema & OpenApiProperty, schemasTypes, options)
-                : dataSchema == null
-                    ? 'string'
-                    : Property.toTypeString(dataSchema, schemasTypes, options);
+            let dataType = 'string';
+            if (hasJsonDataSchema) {
+                dataType = Property.toTypeString(dataContentSchema as OpenApiSchema & OpenApiProperty, schemasTypes, options);
+            } else if (dataSchema != null) {
+                dataType = Property.toTypeString(dataSchema, schemasTypes, options);
+            }
             const itemType = `{ event: ${eventType}; data: ${dataType}; id?: string; retry?: number }`;
             const sseProperty = Property.fromDefinition('', 'sseEvent', {
                 type: 'object',
