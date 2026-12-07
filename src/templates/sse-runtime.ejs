@@ -69,10 +69,10 @@ async function* parseSseEvents<T>(
             data: parseDataAsJson ? JSON.parse(data) : data,
         };
         if (lastEventId !== undefined) {
-            event.id = lastEventId;
+            event['id'] = lastEventId;
         }
         if (retry !== undefined) {
-            event.retry = retry;
+            event['retry'] = retry;
         }
 
         dataLines = [];
