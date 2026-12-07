@@ -1,0 +1,202 @@
+type SseReadableBody = {
+    [Symbol.asyncIterator]?: () => AsyncIterator<Uint8Array | string>;
+    getReader?: () => {
+        read: () => Promise<{done: boolean; value?: Uint8Array}>;
+        cancel?: (reason?: unknown) => Promise<void>;
+        releaseLock?: () => void;
+    };
+};
+
+async function* responseBodyChunks(response: <%= target.responseTypeName %>): AsyncGenerator<Uint8Array | string, void, unknown> {
+    const body = response.body as unknown as SseReadableBody | null;
+    if (body == null) {
+        return;
+    }
+
+    if (typeof body[Symbol.asyncIterator] === 'function') {
+        for await (const chunk of body as AsyncIterable<Uint8Array | string>) {
+            yield chunk;
+        }
+        return;
+    }
+
+    const reader = body.getReader?.();
+    if (reader == null) {
+        throw new Error('The response body does not support streaming reads');
+    }
+
+    let completed = false;
+    try {
+        while (true) {
+            const result = await reader.read();
+            if (result.done) {
+                completed = true;
+                return;
+            }
+            if (result.value != null) {
+                yield result.value;
+            }
+        }
+    } finally {
+        if (!completed) {
+            await reader.cancel?.();
+        }
+        reader.releaseLock?.();
+    }
+}
+
+async function* parseSseEvents<T>(
+    response: <%= target.responseTypeName %>,
+    parseDataAsJson: boolean
+): AsyncGenerator<T, void, unknown> {
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let eventType = '';
+    let lastEventId: string | undefined;
+    let retry: number | undefined;
+    let dataLines: string[] = [];
+
+    const dispatch = (): T | undefined => {
+        if (dataLines.length === 0) {
+            eventType = '';
+            retry = undefined;
+            return undefined;
+        }
+
+        const data = dataLines.join('\n');
+        const event: Record<string, unknown> = {
+            event: eventType || 'message',
+            data: parseDataAsJson ? JSON.parse(data) : data,
+        };
+        if (lastEventId !== undefined) {
+            event.id = lastEventId;
+        }
+        if (retry !== undefined) {
+            event.retry = retry;
+        }
+
+        dataLines = [];
+        eventType = '';
+        retry = undefined;
+        return event as T;
+    };
+
+    const processLine = (line: string): T | undefined => {
+        if (line.length === 0) {
+            return dispatch();
+        }
+        if (line.startsWith(':')) {
+            return undefined;
+        }
+
+        const colonIndex = line.indexOf(':');
+        const field = colonIndex === -1 ? line : line.slice(0, colonIndex);
+        let value = colonIndex === -1 ? '' : line.slice(colonIndex + 1);
+        if (value.startsWith(' ')) {
+            value = value.slice(1);
+        }
+
+        switch (field) {
+            case 'data':
+                dataLines.push(value);
+                break;
+            case 'event':
+                eventType = value;
+                break;
+            case 'id':
+                if (!value.includes('\0')) {
+                    lastEventId = value;
+                }
+                break;
+            case 'retry':
+                if (/^\d+$/.test(value)) {
+                    retry = Number(value);
+                }
+                break;
+        }
+        return undefined;
+    };
+
+    const takeCompleteLines = (final: boolean): string[] => {
+        const lines: string[] = [];
+        let lineStart = 0;
+        for (let index = 0; index < buffer.length; index += 1) {
+            const char = buffer[index];
+            if (char !== '\r' && char !== '\n') {
+                continue;
+            }
+            if (char === '\r' && index === buffer.length - 1 && !final) {
+                break;
+            }
+
+            lines.push(buffer.slice(lineStart, index));
+            if (char === '\r' && buffer[index + 1] === '\n') {
+                index += 1;
+            }
+            lineStart = index + 1;
+        }
+
+        buffer = buffer.slice(lineStart);
+        if (final && buffer.length > 0) {
+            lines.push(buffer);
+            buffer = '';
+        }
+        return lines;
+    };
+
+    for await (const chunk of responseBodyChunks(response)) {
+        const text = typeof chunk === 'string' ? chunk : decoder.decode(chunk, {stream: true});
+        buffer += text;
+        for (const line of takeCompleteLines(false)) {
+            const event = processLine(line);
+            if (event !== undefined) {
+                yield event;
+            }
+        }
+    }
+
+    buffer += decoder.decode();
+    for (const line of takeCompleteLines(true)) {
+        const event = processLine(line);
+        if (event !== undefined) {
+            yield event;
+        }
+    }
+}
+
+async function* requestSse<T>(
+    request: Request,
+    requestOptions: RequestOptions,
+    parseDataAsJson: boolean
+): AsyncGenerator<T, void, unknown> {
+    const preProcessed = requestOptions.preProcessRequest ? await requestOptions.preProcessRequest(request) : request;
+    const requestExecutor = requestOptions.requestExecutor ?? fetch;
+    const timeoutState = createRequestTimeoutSignal(requestOptions.signal, requestOptions.readTimeoutMs);
+    let response: <%= target.responseTypeName %> | undefined;
+    let completed = false;
+    try {
+        throwIfAborted(timeoutState.signal);
+        const effectiveRequest = timeoutState.signal == null ? preProcessed : new Request(preProcessed, {signal: timeoutState.signal});
+        response = await requestExecutor(effectiveRequest);
+        const postProcessed = requestOptions.postProcessResponse ? await requestOptions.postProcessResponse(effectiveRequest, response) : response;
+        response = postProcessed;
+        throwIfAborted(timeoutState.signal);
+        if (!postProcessed.ok) {
+            throw postProcessed;
+        }
+        if (hasResponseBody(postProcessed)) {
+            yield* parseSseEvents<T>(postProcessed, parseDataAsJson);
+        }
+        completed = true;
+    } catch (error) {
+        if (timeoutState.timedOut() && timeoutState.timeoutError != null) {
+            throw timeoutState.timeoutError;
+        }
+        throw error;
+    } finally {
+        timeoutState.clear();
+        if (!completed && response != null) {
+            await abortResponseBody(response, new Error('SSE stream closed'));
+        }
+    }
+}

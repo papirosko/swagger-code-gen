@@ -19,7 +19,9 @@ export interface ResponseDetails {
     responseType: string;
     description?: string;
     mimeType: string;
-    parseMode: 'json' | 'text' | 'bytes';
+    parseMode: 'json' | 'text' | 'bytes' | 'sse';
+    sseDataJson?: boolean;
+    sseItemType?: string;
     noContent: boolean;
 }
 
@@ -69,7 +71,10 @@ export class Method {
     private readonly operationId: Option<string>;
     readonly wrapParamsInObject: boolean;
 
-    private static parseModeByMimeType(mimeType: string): 'json' | 'text' | 'bytes' {
+    private static parseModeByMimeType(mimeType: string): 'json' | 'text' | 'bytes' | 'sse' {
+        if (mimeType.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream') {
+            return 'sse';
+        }
         if (mimeType === 'application/octet-stream') {
             return 'bytes';
         }
@@ -258,16 +263,59 @@ export class Method {
             .getOrElseValue({} as OpenApiResponse);
 
         const mimeTypes = option(respDef.content)
-            .map(content => Collection.from(Object.entries(content) as Array<[string, { schema: OpenApiSchema }]>).toMap(entry => entry))
+            .map(content => Collection.from(Object.entries(content) as Array<[string, { schema: OpenApiSchema; itemSchema?: OpenApiSchema }]>).toMap(entry => entry))
             .getOrElseValue(HashMap.empty);
 
-        const responseMimeType = mimeTypes.get('application/json')
-            .map(_ => 'application/json')
+        const responseMimeType = mimeTypes.keySet
+            .filter(mimeType => mimeType.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream')
+            .headOption
+            .orElse(() => mimeTypes.keySet
+                .filter(mimeType => mimeType.split(';', 1)[0]?.trim().toLowerCase() === 'application/json')
+                .headOption)
             .orElse(() => mimeTypes.keySet.headOption)
             .getOrElseValue('application/json');
         const responseParseMode = Method.parseModeByMimeType(responseMimeType);
 
-        if (mimeTypes.isEmpty) {
+        if (responseParseMode === 'sse') {
+            const sseContent = mimeTypes.get(responseMimeType).getOrElseValue({schema: {} as OpenApiSchema});
+            const itemSchema = sseContent.itemSchema;
+            const itemProperties = itemSchema?.properties ?? {};
+            const eventSchema = itemProperties['event'] as OpenApiProperty | undefined;
+            const dataSchema = itemProperties['data'] as OpenApiProperty | undefined;
+            const dataContentSchema = dataSchema?.contentSchema;
+            const dataContentType = dataSchema?.contentMediaType?.split(';', 1)[0]?.trim().toLowerCase();
+            const hasJsonDataSchema = dataContentType === 'application/json' && dataContentSchema != null;
+            const eventType = eventSchema == null
+                ? 'string'
+                : Property.toTypeString(eventSchema, schemasTypes, options);
+            const dataType = hasJsonDataSchema
+                ? Property.toTypeString(dataContentSchema as OpenApiSchema & OpenApiProperty, schemasTypes, options)
+                : dataSchema == null
+                    ? 'string'
+                    : Property.toTypeString(dataSchema, schemasTypes, options);
+            const itemType = `{ event: ${eventType}; data: ${dataType}; id?: string; retry?: number }`;
+            const sseProperty = Property.fromDefinition('', 'sseEvent', {
+                type: 'object',
+                properties: {
+                    event: eventSchema ?? {type: 'string'},
+                    data: hasJsonDataSchema ? dataContentSchema as OpenApiProperty : dataSchema ?? {type: 'string'},
+                    id: {type: 'string'},
+                    retry: {type: 'integer'},
+                },
+                required: ['event', 'data'],
+            }, schemasTypes, options);
+            this.response = {
+                asProperty: sseProperty,
+                responseType: `AsyncIterable<${itemType}>`,
+                description: respDef.description,
+                mimeType: responseMimeType,
+                parseMode: responseParseMode,
+                sseDataJson: hasJsonDataSchema,
+                sseItemType: itemType,
+                noContent: false,
+                rawSchema: itemSchema,
+            } as ResponseDetails;
+        } else if (mimeTypes.isEmpty) {
             this.response = {
                 asProperty: Property.fromDefinition('', 'UNKNOWN', {type: 'any'}, schemasTypes, options),
                 responseType: 'void',

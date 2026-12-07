@@ -84,6 +84,7 @@ describe('Renderer', () => {
     expect(output).toContain('export interface Pet');
     expect(output).toContain('export enum Status');
     expect(output).toContain('async function listPets');
+    expect(output).not.toContain('parseSseEvents');
   });
 
 

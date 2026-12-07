@@ -13,6 +13,8 @@ export interface OpenApiProperty {
     oneOf?: Array<OpenApiProperty | OpenApiSchema>;
     allOf?: Array<OpenApiProperty | OpenApiSchema>;
     anyOf?: Array<OpenApiProperty | OpenApiSchema>;
+    contentMediaType?: string;
+    contentSchema?: OpenApiSchema;
     properties?: {
         [name: string]: OpenApiProperty;
     };
@@ -33,9 +35,16 @@ export interface OpenApiSchema {
     enum?: string[];
     default?: string | number | boolean;
     required?: string[] | boolean;
+    contentMediaType?: string;
+    contentSchema?: OpenApiSchema;
     properties?: {
         [name: string]: OpenApiProperty;
     };
+}
+
+export interface OpenApiMediaType {
+    schema: OpenApiSchema;
+    itemSchema?: OpenApiSchema;
 }
 
 export interface OpenApiParam {
@@ -62,9 +71,7 @@ export interface OpenApiRequestBody {
 export interface OpenApiResponse {
     description?: string;
     content?: {
-        [mimeType: string]: {
-            schema: OpenApiProperty;
-        };
+        [mimeType: string]: OpenApiMediaType;
     };
 }
 

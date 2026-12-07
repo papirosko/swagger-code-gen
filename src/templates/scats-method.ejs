@@ -26,9 +26,9 @@ const renderDocLines = (text) => String(text).split(/\r?\n/).map(line => ` * ${s
     <%_ }); -%>
     <%_ } -%>
      * @param {RequestOptions} requestOptions Additional request params
-     * @return {<%= method.response.noContent ? 'void' : (method.response.parseMode === 'bytes' ? target.binaryTypeName : method.response.responseType) %>} <%= method.response.description %>
+     * @return {<%- method.response.noContent ? 'void' : (method.response.parseMode === 'bytes' ? target.binaryTypeName : method.response.responseType) %>} <%= method.response.description %>
      */
-    async <%= method.endpointName %><%= body.map(b => b.suffix).getOrElseValue('') %>(
+    <% if (method.response.parseMode !== 'sse') { %>async <% } %><%= method.endpointName %><%= body.map(b => b.suffix).getOrElseValue('') %>(
         <%_ if (!method.wrapParamsInObject) { -%>
         <%_ method.parameters.foreach(p => { -%>
         <%= p.uniqueName %>: <%- p.required && !p.nullable ? p.jsType : `Option<${p.jsType}> = none` %>,
@@ -44,8 +44,35 @@ const renderDocLines = (text) => String(text).split(/\r?\n/).map(line => ` * ${s
         body: <%- body.body.scatsWrapperType %>,
         <%_ }); -%>
         requestOptions: RequestOptions = {}
-    ): Promise<TryLike<<% if (method.response.noContent) { %>void<% } else if (method.response.parseMode === 'bytes') { %><%= target.binaryTypeName %><% } else { %><%- method.response.asProperty.scatsWrapperType %><% } %>>> {
+    ): <% if (method.response.parseMode === 'sse') { %><%- method.response.responseType %><% } else { %>Promise<TryLike<<% if (method.response.noContent) { %>void<% } else if (method.response.parseMode === 'bytes') { %><%= target.binaryTypeName %><% } else { %><%- method.response.asProperty.scatsWrapperType %><% } %>>><% } %> {
         const mergedRequestOptions = this.mergeRequestOptions(requestOptions);
+        <% if (method.response.parseMode === 'sse') { -%>
+        return <%= method.endpointName %><%= body.map(b => b.suffix).getOrElseValue('') %>(
+            <%_ if (!method.wrapParamsInObject) { -%>
+            <%_ method.parameters.foreach(p => { -%>
+            <%= p.uniqueName %><%- p.required && !p.nullable ? '' : `.orUndefined` %>,
+            <%_ }) -%>
+            <%_ } else { -%>
+            params,
+            <%_ } -%>
+            <%_ body.map(x => x.body).foreach(body => { -%>
+            <%_ if (body.schemaType === 'object') { _%>
+            body.toJson,
+            <%_ } else if (body.schemaType === 'property') { _%>
+            <%_ if (body.isArray) { _%>
+            body.map(value => scatsToJsonValue(value)).toArray,
+            <%_ } else if (!body.required) { -%>
+            body.map(value => scatsToJsonValue(value)).orUndefined,
+            <%_ } else { -%>
+            scatsToJsonValue(body),
+            <%_ } -%>
+            <%_ } else { -%>
+            body,
+            <%_ } -%>
+            <%_ }); -%>
+            mergedRequestOptions
+        );
+        <% } else { -%>
         return (await Try.promise(() =>
                 <%= method.endpointName %><%= body.map(b => b.suffix).getOrElseValue('') %>(
                     <%_ if (!method.wrapParamsInObject) { -%>
@@ -93,4 +120,5 @@ const renderDocLines = (text) => String(text).split(/\r?\n/).map(line => ` * ${s
             <%_ } _%>;
             <%_ } else { _%>;
             <%_ } _%>
+        <% } -%>
     }

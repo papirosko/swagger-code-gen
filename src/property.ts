@@ -505,6 +505,20 @@ export class Property implements Schema {
             });
     }
 
+    static toTypeString(
+        definition: OpenApiProperty,
+        schemaTypes: HashMap<string, SchemaType>,
+        options: GenerationOptions,
+        fallbackType = 'string'
+    ): string {
+        const type = definition.enum != null && definition.enum.length > 0
+            ? definition.enum.map(value => Property.quoteTsStringLiteral(value)).join(' | ')
+            : Property.definitionToTypeString(definition, schemaTypes, options)
+                .map(typeValue => Property.finalizeResolvedType(typeValue, definition))
+                .getOrElseValue(fallbackType);
+        return definition.nullable === true ? `${type} | null` : type;
+    }
+
     private static finalizeResolvedType(typeValue: string, definition?: OpenApiProperty): string {
         const arrayMatch = typeValue.match(/^ReadonlyArray<(.+)>$/);
         if (arrayMatch) {

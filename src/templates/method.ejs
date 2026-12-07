@@ -26,9 +26,9 @@ const renderDocLines = (text) => String(text).split(/\r?\n/).map(line => ` * ${s
 <%_ }); -%>
 <%_ } -%>
  * @param {RequestOptions} requestOptions Additional request params
- * @return {<%= method.response.noContent ? 'void' : (method.response.parseMode === 'bytes' ? target.binaryTypeName : method.response.responseType) %>} <%= method.response.description %>
+ * @return {<%- method.response.noContent ? 'void' : (method.response.parseMode === 'bytes' ? target.binaryTypeName : method.response.responseType) %>} <%= method.response.description %>
  */
-export async function <%= method.endpointName %><%= body.map(b => b.suffix).getOrElseValue('') %>(
+export <% if (method.response.parseMode === 'sse') { %>function<% } else { %>async function<% } %> <%= method.endpointName %><%= body.map(b => b.suffix).getOrElseValue('') %>(
     <%_ if (!method.wrapParamsInObject) { -%>
     <%_ method.parameters.foreach(p => { -%>
     <%= p.uniqueName %><%= p.required ? '' : '?'%>: <%- p.jsType %><%- p.defaultValue.map(x => ` = ${x}`).getOrElseValue('') %>,
@@ -44,7 +44,7 @@ export async function <%= method.endpointName %><%= body.map(b => b.suffix).getO
     body<%= body.get.body.required ? '' : '?'%>: <%- body.get.body.jsType %>,
     <%_ } -%>
     requestOptions: RequestOptions = defReqOpts()
-): Promise<<% if (method.response.noContent) { %>void<% } else if (method.response.parseMode === 'bytes') { %><%= target.binaryTypeName %><% } else { %><%- method.response.responseType %><% } %>> {
+): <% if (method.response.parseMode === 'sse') { %><%- method.response.responseType %><% } else { %>Promise<<% if (method.response.noContent) { %>void<% } else if (method.response.parseMode === 'bytes') { %><%= target.binaryTypeName %><% } else { %><%- method.response.responseType %><% } %>><% } %> {
     let query = '';
     <%_ if (method.parameters.filter(x => x.in === 'query').nonEmpty) { -%>
     const queryParams: string[] = [];
@@ -140,5 +140,9 @@ export async function <%= method.endpointName %><%= body.map(b => b.suffix).getO
         signal: requestOptions.signal,
         headers: headers
     });
+    <% if (method.response.parseMode === 'sse') { -%>
+    return requestSse<<%- method.response.sseItemType %>>(request, requestOptions, <%= method.response.sseDataJson === true %>);
+    <% } else { -%>
     return requestImpl<<% if (method.response.noContent) { %>void<% } else if (method.response.parseMode === 'bytes') { %><%= target.binaryTypeName %><% } else { %><%- method.response.responseType %><% } %>>(request, requestOptions, '<%= method.response.parseMode %>');
+    <% } -%>
 }

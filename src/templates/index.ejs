@@ -283,6 +283,10 @@ function hasResponseBody(response: <%= target.responseTypeName %>): boolean {
     return Number.isNaN(parsed) || parsed > 0;
 }
 
+<% if (methods.exists(method => method.response.parseMode === 'sse')) { %>
+<%- include('sse-runtime.ejs', {target: target}); %>
+<% } %>
+
 function isJsonContentType(contentType: string | null): boolean {
     if (contentType == null) {
         return false;
