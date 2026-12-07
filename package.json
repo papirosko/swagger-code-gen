@@ -29,7 +29,6 @@
     "test:jira": "node --loader ts-node/esm ./src/cli.mjs --enableScats --target node-fetch3 --multipart-impl form-data --binary-response buffer --url https://developer.atlassian.com/cloud/jira/platform/swagger.v3.json tmp/jira.ts",
     "test:openai-openapi": "node --loader ts-node/esm ./src/cli.mjs --enableScats --target node-fetch3 --multipart-impl form-data --binary-response buffer --url https://raw.githubusercontent.com/openai/openai-openapi/master/openapi.json tmp/openai-openapi.ts",
     "test:stripe": "node --loader ts-node/esm ./src/cli.mjs --enableScats --target node-fetch3 --multipart-impl form-data --binary-response buffer --url https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json tmp/stripe.ts",
-    "test:sdelano": "node --loader ts-node/esm ./src/cli.mjs --enableScats --target node-fetch3 --multipart-impl form-data --binary-response buffer --url http://sdelano-me-backend-develop.ndev.devuptolike.com/-json tmp/sdelano.ts",
     "clean": "rimraf dist",
     "lint": "eslint \"{src,test}/**/*.ts\" --fix",
     "prebuild": "npm run lint && npm run clean",
